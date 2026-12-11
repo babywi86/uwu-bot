@@ -6,6 +6,8 @@ const {
   ActivityType,
   ActionRowBuilder,
   StringSelectMenuBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   REST,
   Routes,
   PermissionFlagsBits
@@ -20,6 +22,7 @@ const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID;
 
 const COOLDOWN = 10 * 60 * 1000;
+const DM_LIMIT = 10;
 let lastOwnerReply = 0;
 
 if (!TOKEN || !OWNER_ID || !CLIENT_ID || !GUILD_ID) {
@@ -48,6 +51,7 @@ function loadPermissions() {
   try {
     if (fs.existsSync(permissionsFile)) {
       const data = JSON.parse(fs.readFileSync(permissionsFile, "utf8"));
+
       permissions = {
         owners: Array.isArray(data.owners) ? data.owners : [],
         mods: Array.isArray(data.mods) ? data.mods : [],
@@ -60,7 +64,10 @@ function loadPermissions() {
 }
 
 function savePermissions() {
-  fs.writeFileSync(permissionsFile, JSON.stringify(permissions, null, 2));
+  fs.writeFileSync(
+    permissionsFile,
+    JSON.stringify(permissions, null, 2)
+  );
 }
 
 loadPermissions();
@@ -73,9 +80,29 @@ function isStaff(id) {
   return isOwner(id) || permissions.mods.includes(id);
 }
 
+// Find a role without case sensitivity
+function getRole(guild, name) {
+  const wanted = name.trim().toLowerCase();
+
+  return guild.roles.cache.find(
+    role => role.name.trim().toLowerCase() === wanted
+  );
+}
+
+// Accept a mention, a raw ID, or a reply
 async function getTarget(message) {
-  const member = message.mentions.members.first();
-  if (member) return member;
+  const mentioned = message.mentions.members.first();
+  if (mentioned) return mentioned;
+
+  const ids = message.content.match(/\d{17,20}/g);
+
+  if (ids && ids.length) {
+    try {
+      return await message.guild.members.fetch(ids[0]);
+    } catch {
+      return null;
+    }
+  }
 
   if (message.reference) {
     try {
@@ -89,16 +116,14 @@ async function getTarget(message) {
   return null;
 }
 
-function getRole(guild, name) {
-  return guild.roles.cache.find(role => role.name === name);
-}
-
 async function startPunishment(message, target, type) {
   if (!isStaff(message.author.id)) {
     return message.reply("ما عندك صلاحية.");
   }
 
-  if (!target) return message.reply("منشن العضو أولًا.");
+  if (!target) {
+    return message.reply("منشن العضو أو اكتب الآيدي.");
+  }
 
   if (target.id === message.author.id || target.user.bot) {
     return message.reply("ما تقدر تطبق العقوبة على هذا العضو.");
@@ -106,15 +131,18 @@ async function startPunishment(message, target, type) {
 
   const settings = {
     mute: {
-      title: "Muted",
+      title: "muted",
+      display: "Muted",
       reasons: ["سبام", "غثيث"]
     },
     noroles: {
-      title: "No Roles",
+      title: "no roles",
+      display: "No Roles",
       reasons: ["صور شخصية", "مكلبة"]
     },
     black: {
-      title: "Blacklist",
+      title: "blacklist",
+      display: "Blacklist",
       reasons: ["سبام", "إزعاج", "مخالفة قوانين السيرفر"]
     }
   };
@@ -136,11 +164,13 @@ async function startPunishment(message, target, type) {
   const row = new ActionRowBuilder().addComponents(menu);
 
   const prompt = await message.reply({
-    content: `اختاري سبب تطبيق ${setting.title} على ${target}.`,
+    content: `اختاري سبب تطبيق ${setting.display} على ${target}.`,
     components: [row]
   });
 
-  const collector = prompt.createMessageComponentCollector({ time: 60000 });
+  const collector = prompt.createMessageComponentCollector({
+    time: 60000
+  });
 
   collector.on("collect", async interaction => {
     if (interaction.user.id !== message.author.id) {
@@ -155,60 +185,72 @@ async function startPunishment(message, target, type) {
         content: "تم إلغاء العقوبة ♡",
         components: []
       });
+
       collector.stop();
       return;
     }
 
     try {
+      await message.guild.roles.fetch();
+
       const role = getRole(message.guild, setting.title);
+      const botMember = message.guild.members.me;
 
       if (!role) {
         await interaction.update({
-          content: `ما لقيت رتبة ${setting.title}.`,
+          content: `ما لقيت رتبة ${setting.title}. تأكدي من اسمها.`,
           components: []
         });
+
         collector.stop();
         return;
       }
 
-      if (!message.guild.members.me.permissions.has(PermissionFlagsBits.ManageRoles)) {
+      if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
         await interaction.update({
           content: "البوت يحتاج صلاحية Manage Roles.",
           components: []
         });
+
         collector.stop();
         return;
       }
 
-      if (role.position >= message.guild.members.me.roles.highest.position) {
+      if (role.position >= botMember.roles.highest.position) {
         await interaction.update({
           content: "ارفعي رتبة البوت فوق رتبة العقوبة.",
           components: []
         });
+
         collector.stop();
         return;
       }
 
       if (type === "noroles") {
         const oldRoles = target.roles.cache
-          .filter(r =>
-            r.id !== message.guild.id &&
-            !r.managed &&
-            r.position < message.guild.members.me.roles.highest.position
+          .filter(role =>
+            role.id !== message.guild.id &&
+            !role.managed &&
+            role.position < botMember.roles.highest.position
           )
-          .map(r => r.id);
+          .map(role => role.id);
 
         permissions.noroles[target.id] = oldRoles;
         savePermissions();
 
-        await target.roles.remove(oldRoles);
+        if (oldRoles.length) {
+          await target.roles.remove(oldRoles);
+        }
+
         await target.roles.add(role);
       } else {
         await target.roles.add(role);
       }
 
       await interaction.update({
-        content: `تم تطبيق ${setting.title} على ${target} ♡\nالسبب: ${interaction.values[0]}`,
+        content:
+          `تم تطبيق ${setting.display} على ${target} ♡\n` +
+          `السبب: ${interaction.values[0]}`,
         components: []
       });
 
@@ -216,8 +258,9 @@ async function startPunishment(message, target, type) {
 
     } catch (error) {
       console.error("Punishment error:", error);
+
       await interaction.update({
-        content: "ما قدرت أطبق العقوبة. تأكدي من ترتيب الرتب والصلاحيات.",
+        content: "ما قدرت أطبق العقوبة. تأكدي من الصلاحيات وترتيب الرتب.",
         components: []
       }).catch(() => {});
     }
@@ -238,18 +281,35 @@ async function removePunishment(message, target, type) {
     return message.reply("ما عندك صلاحية.");
   }
 
-  if (!target) return message.reply("منشن العضو أولًا.");
+  if (!target) {
+    return message.reply("منشن العضو أو اكتب الآيدي.");
+  }
 
   const roleNames = {
-    mute: "Muted",
-    noroles: "No Roles",
-    black: "Blacklist"
+    mute: "muted",
+    noroles: "no roles",
+    black: "blacklist"
   };
 
-  const role = getRole(message.guild, roleNames[type]);
-  if (!role) return message.reply(`ما لقيت رتبة ${roleNames[type]}.`);
-
   try {
+    await message.guild.roles.fetch();
+
+    const role = getRole(message.guild, roleNames[type]);
+
+    if (!role) {
+      return message.reply(`ما لقيت رتبة ${roleNames[type]}.`);
+    }
+
+    const botMember = message.guild.members.me;
+
+    if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
+      return message.reply("البوت يحتاج صلاحية Manage Roles.");
+    }
+
+    if (role.position >= botMember.roles.highest.position) {
+      return message.reply("ارفعي رتبة البوت فوق رتبة العقوبة.");
+    }
+
     if (type === "noroles") {
       await target.roles.remove(role);
 
@@ -257,12 +317,15 @@ async function removePunishment(message, target, type) {
 
       const restorable = oldRoles.filter(roleId => {
         const oldRole = message.guild.roles.cache.get(roleId);
+
         return oldRole &&
           !oldRole.managed &&
-          oldRole.position < message.guild.members.me.roles.highest.position;
+          oldRole.position < botMember.roles.highest.position;
       });
 
-      if (restorable.length) await target.roles.add(restorable);
+      if (restorable.length) {
+        await target.roles.add(restorable);
+      }
 
       delete permissions.noroles[target.id];
       savePermissions();
@@ -271,19 +334,25 @@ async function removePunishment(message, target, type) {
     }
 
     return message.reply(`تم فك ${roleNames[type]} عن ${target} ♡`);
+
   } catch (error) {
     console.error("Remove punishment error:", error);
-    return message.reply("ما قدرت أفك العقوبة. تأكدي من الصلاحيات وترتيب الرتب.");
+
+    return message.reply(
+      "ما قدرت أفك العقوبة. تأكدي من الصلاحيات وترتيب الرتب."
+    );
   }
 }
 
-// Bot ready and presence
+// Register slash commands
 client.once("ready", async () => {
   console.log(`Logged in as ${client.user.tag}`);
 
   client.user.setPresence({
-    activities: [{ name: "Elian .", type: ActivityType.Listening }],
-    status: "online"
+    activities: [
+      { name: "Elian .", type: ActivityType.Listening }
+    ],
+    status: "idle"
   });
 
   console.log("uwu commands are ready!");
@@ -296,12 +365,12 @@ client.once("ready", async () => {
       {
         body: [{
           name: "dm",
-          description: "إرسال رسالة خاصة لعضو",
+          description: "إرسال رسالة خاصة لأعضاء محددين",
           options: [
             {
-              name: "member",
-              description: "العضو",
-              type: 6,
+              name: "members",
+              description: "منشن أو آيديات الأعضاء، افصلي بينها بفواصل",
+              type: 3,
               required: true
             },
             {
@@ -324,31 +393,136 @@ client.once("ready", async () => {
 // Slash command handler
 client.on("interactionCreate", async interaction => {
   if (!interaction.isChatInputCommand()) return;
+  if (interaction.commandName !== "dm") return;
 
-  if (interaction.commandName === "dm") {
-    if (!isStaff(interaction.user.id)) {
-      return interaction.reply({
-        content: "ما عندك صلاحية.",
-        ephemeral: true
-      });
-    }
+  if (!isStaff(interaction.user.id)) {
+    return interaction.reply({
+      content: "ما عندك صلاحية.",
+      ephemeral: true
+    });
+  }
 
-    const member = interaction.options.getUser("member");
-    const text = interaction.options.getString("message");
+  const membersInput = interaction.options.getString("members");
+  const text = interaction.options.getString("message");
 
+  const ids = [...new Set(
+    (membersInput.match(/\d{17,20}/g) || [])
+  )];
+
+  if (!ids.length) {
+    return interaction.reply({
+      content: "اكتبي منشن أو آيدي عضو صحيح.",
+      ephemeral: true
+    });
+  }
+
+  if (ids.length > DM_LIMIT) {
+    return interaction.reply({
+      content: `الحد الأعلى ${DM_LIMIT} أعضاء في الرسالة الواحدة.`,
+      ephemeral: true
+    });
+  }
+
+  const recipients = [];
+
+  for (const id of ids) {
     try {
-      await member.send(text);
-      return interaction.reply({
-        content: `تم إرسال الرسالة إلى ${member} ♡`,
-        ephemeral: true
-      });
+      const member = await interaction.guild.members.fetch(id);
+
+      if (!member.user.bot) {
+        recipients.push(member);
+      }
     } catch {
-      return interaction.reply({
-        content: "ما قدرت أرسل الرسالة لهذا العضو.",
-        ephemeral: true
-      });
+      // Skip users who are not members of this server
     }
   }
+
+  if (!recipients.length) {
+    return interaction.reply({
+      content: "ما لقيت أعضاء صالحين للإرسال لهم.",
+      ephemeral: true
+    });
+  }
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("dm_confirm")
+      .setLabel("تأكيد الإرسال")
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId("dm_cancel")
+      .setLabel("إلغاء")
+      .setStyle(ButtonStyle.Secondary)
+  );
+
+  await interaction.reply({
+    content:
+      `بتنرسل رسالتك إلى ${recipients.length} أعضاء.\n` +
+      `الرسالة:\n${text}\n\nهل تؤكدين الإرسال؟`,
+    components: [row],
+    ephemeral: true
+  });
+
+  const response = await interaction.fetchReply();
+
+  const collector = response.createMessageComponentCollector({
+    time: 60000
+  });
+
+  collector.on("collect", async button => {
+    if (button.user.id !== interaction.user.id) {
+      return button.reply({
+        content: "هذا التأكيد مو لك.",
+        ephemeral: true
+      });
+    }
+
+    if (button.customId === "dm_cancel") {
+      await button.update({
+        content: "تم إلغاء الإرسال ♡",
+        components: []
+      });
+
+      collector.stop();
+      return;
+    }
+
+    await button.update({
+      content: "جاري إرسال الرسائل...",
+      components: []
+    });
+
+    let sent = 0;
+    let failed = 0;
+
+    for (const member of recipients) {
+      try {
+        await member.send(text);
+        sent++;
+      } catch {
+        failed++;
+      }
+    }
+
+    await interaction.editReply({
+      content:
+        `انتهى الإرسال ♡\n` +
+        `تم الإرسال: ${sent}\n` +
+        `تعذر الإرسال: ${failed}`,
+      components: []
+    });
+
+    collector.stop();
+  });
+
+  collector.on("end", async (_, reason) => {
+    if (reason === "time") {
+      await interaction.editReply({
+        content: "انتهى وقت التأكيد، تم إلغاء الإرسال.",
+        components: []
+      }).catch(() => {});
+    }
+  });
 });
 
 // Message handler
@@ -359,13 +533,11 @@ client.on("messageCreate", async message => {
   const content = message.content.trim();
   const lower = content.toLowerCase();
 
-  // Greeting comes first, including for owners
   if (lower.includes("السلام عليكم")) {
     await message.reply("وعليكم السلام ورحمة الله وبركاته ♡");
     return;
   }
 
-  // Registered owner automatic reply
   if (isOwner(id) && !content.startsWith("!")) {
     const now = Date.now();
 
@@ -373,6 +545,7 @@ client.on("messageCreate", async message => {
       lastOwnerReply = now;
       await message.reply("ارحبي أميرة السيرفر ♡");
     }
+
     return;
   }
 
@@ -381,7 +554,9 @@ client.on("messageCreate", async message => {
 
   // Staff lists
   if (["!owners", "!mods", "!staff", "!admins"].includes(command)) {
-    if (!isStaff(id)) return message.reply("ما عندك صلاحية.");
+    if (!isStaff(id)) {
+      return message.reply("ما عندك صلاحية.");
+    }
 
     await message.guild.members.fetch();
 
@@ -396,12 +571,18 @@ client.on("messageCreate", async message => {
     }
 
     if (command === "!staff") {
-      users = [...new Set([OWNER_ID, ...permissions.owners, ...permissions.mods])];
+      users = [...new Set([
+        OWNER_ID,
+        ...permissions.owners,
+        ...permissions.mods
+      ])];
     }
 
     if (command === "!admins") {
       users = message.guild.members.cache
-        .filter(member => member.permissions.has(PermissionFlagsBits.Administrator))
+        .filter(member =>
+          member.permissions.has(PermissionFlagsBits.Administrator)
+        )
         .map(member => member.id);
     }
 
@@ -410,20 +591,32 @@ client.on("messageCreate", async message => {
       .map(userId => `<@${userId}>`);
 
     return message.reply(
-      mentions.length ? mentions.join("\n") : "ما فيه أعضاء في هذي القائمة."
+      mentions.length
+        ? mentions.join("\n")
+        : "ما فيه أعضاء في هذي القائمة."
     );
   }
 
   // Staff management
-  const staffCommands = ["!addowner", "!removeowner", "!addmod", "!removemod"];
+  const staffCommands = [
+    "!addowner",
+    "!removeowner",
+    "!addmod",
+    "!removemod"
+  ];
 
   if (staffCommands.includes(command)) {
-    if (!isStaff(id)) return message.reply("ما عندك صلاحية.");
+    if (!isStaff(id)) {
+      return message.reply("ما عندك صلاحية.");
+    }
 
-    const target = message.mentions.users.first();
-    if (!target) return message.reply("منشن العضو أولًا.");
+    const target = await getTarget(message);
 
-    if (target.bot || target.id === OWNER_ID) {
+    if (!target) {
+      return message.reply("منشن العضو أو اكتب الآيدي.");
+    }
+
+    if (target.user.bot || target.id === OWNER_ID) {
       return message.reply("ما نقدر نضيف هذا الحساب.");
     }
 
@@ -438,24 +631,34 @@ client.on("messageCreate", async message => {
       list = permissions.owners;
       action = command === "!addowner" ? "add" : "remove";
     } else {
-      if (!isOwner(id)) return message.reply("هذا الأمر خاص بالأونرز.");
+      if (!isOwner(id)) {
+        return message.reply("هذا الأمر خاص بالأونرز.");
+      }
 
       list = permissions.mods;
       action = command === "!addmod" ? "add" : "remove";
     }
 
     if (action === "add") {
-      if (list.includes(target.id)) return message.reply("العضو موجود بالقائمة بالفعل.");
+      if (list.includes(target.id)) {
+        return message.reply("العضو موجود بالقائمة بالفعل.");
+      }
+
       list.push(target.id);
     } else {
-      if (!list.includes(target.id)) return message.reply("العضو مو موجود بالقائمة.");
+      if (!list.includes(target.id)) {
+        return message.reply("العضو مو موجود بالقائمة.");
+      }
+
       list.splice(list.indexOf(target.id), 1);
     }
 
     savePermissions();
 
     return message.reply(
-      action === "add" ? `تمت الإضافة: ${target} ♡` : `تمت الإزالة: ${target} ♡`
+      action === "add"
+        ? `تمت الإضافة: ${target} ♡`
+        : `تمت الإزالة: ${target} ♡`
     );
   }
 
@@ -468,28 +671,44 @@ client.on("messageCreate", async message => {
 
   if (removeCommands[command]) {
     const target = await getTarget(message);
-    return removePunishment(message, target, removeCommands[command]);
+
+    return removePunishment(
+      message,
+      target,
+      removeCommands[command]
+    );
   }
 
   // Add punishments
-  if (command === "!black" || command === "!noroles") {
+  if (
+    command === "!black" ||
+    command === "!noroles"
+  ) {
     const target = await getTarget(message);
-    return startPunishment(message, target, command === "!black" ? "black" : "noroles");
+
+    return startPunishment(
+      message,
+      target,
+      command === "!black" ? "black" : "noroles"
+    );
   }
 
-  // Mute keywords
+  // Mute commands and words
   const muteWord = ["اسكت", "اخرس", "mute"].some(word =>
     lower === word || lower.startsWith(word + " ")
   );
 
   if (muteWord || command === "!mute") {
     const target = await getTarget(message);
+
     return startPunishment(message, target, "mute");
   }
 });
 
 // Error handling
-client.on("error", error => console.error("Discord client error:", error));
+client.on("error", error => {
+  console.error("Discord client error:", error);
+});
 
 process.on("unhandledRejection", error => {
   console.error("Unhandled rejection:", error);

@@ -4,9 +4,10 @@ const {
   GatewayIntentBits,
   REST,
   Routes,
-  SlashCommandBuilder,
-  PermissionFlagsBits
+  SlashCommandBuilder
 } = require("discord.js");
+
+const fs = require("fs");
 
 const client = new Client({
   intents: [
@@ -17,145 +18,187 @@ const client = new Client({
   ]
 });
 
-const OWNER_ID = process.env.OWNER_ID;
 const TOKEN = process.env.DISCORD_TOKEN;
+const OWNER_ID = process.env.OWNER_ID;
 const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID;
+
+const COOLDOWN = 10 * 60 * 1000;
+let lastOwnerReply = 0;
+
+const FILE = "./permissions.json";
+
+let permissions = { owners: [], mods: [] };
+
+if (fs.existsSync(FILE)) {
+  try {
+    permissions = JSON.parse(fs.readFileSync(FILE, "utf8"));
+    permissions.owners ||= [];
+    permissions.mods ||= [];
+  } catch (error) {
+    console.error("Permissions file error:", error);
+  }
+}
+
+function savePermissions() {
+  fs.writeFileSync(FILE, JSON.stringify(permissions, null, 2));
+}
+
+function isOwner(id) {
+  return id === OWNER_ID || permissions.owners.includes(id);
+}
+
+function isStaff(id) {
+  return isOwner(id) || permissions.mods.includes(id);
+}
 
 const commands = [
   new SlashCommandBuilder()
     .setName("dm")
-    .setDescription("Send a private message to a member")
+    .setDescription("Send a private message")
     .addUserOption(option =>
       option.setName("member")
         .setDescription("Choose a member")
         .setRequired(true))
     .addStringOption(option =>
       option.setName("message")
-        .setDescription("Message content")
+        .setDescription("Write your message")
         .setRequired(true)
-        .setMaxLength(1800)),
-
-  new SlashCommandBuilder()
-    .setName("staff_add")
-    .setDescription("Add a staff role")
-    .addUserOption(option =>
-      option.setName("member")
-        .setDescription("Choose a member")
-        .setRequired(true))
-    .addStringOption(option =>
-      option.setName("role")
-        .setDescription("Choose a role")
-        .setRequired(true)
-        .addChoices(
-          { name: "Owner", value: "Owner" },
-          { name: "Admin", value: "Admin" },
-          { name: "Mod", value: "Mod" }
-        )),
-
-  new SlashCommandBuilder()
-    .setName("staff_remove")
-    .setDescription("Remove a staff role")
-    .addUserOption(option =>
-      option.setName("member")
-        .setDescription("Choose a member")
-        .setRequired(true))
-    .addStringOption(option =>
-      option.setName("role")
-        .setDescription("Choose a role")
-        .setRequired(true)
-        .addChoices(
-          { name: "Owner", value: "Owner" },
-          { name: "Admin", value: "Admin" },
-          { name: "Mod", value: "Mod" }
-        ))
+        .setMaxLength(1800))
 ].map(command => command.toJSON());
 
 client.once("ready", async () => {
   console.log(`Logged in as ${client.user.tag}`);
 
-  const rest = new REST({ version: "10" }).setToken(TOKEN);
+  try {
+    const rest = new REST({ version: "10" }).setToken(TOKEN);
 
-  await rest.put(
-    Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID),
-    { body: commands }
-  );
+    await rest.put(
+      Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID),
+      { body: commands }
+    );
 
-  console.log("uwu commands are ready!");
+    console.log("uwu commands are ready!");
+  } catch (error) {
+    console.error("Command registration error:", error);
+  }
 });
 
 client.on("messageCreate", async message => {
-  if (message.author.bot) return;
+  if (message.author.bot || !message.guild) return;
 
-  if (message.author.id === OWNER_ID) {
-    await message.reply("ارحب اونر السيرفر تاج راسي");
+  const id = message.author.id;
+  const content = message.content.trim();
+
+  // Owner automatic reply: once every 10 minutes
+  if (id === OWNER_ID && !content.startsWith("!")) {
+    const now = Date.now();
+
+    if (now - lastOwnerReply >= COOLDOWN) {
+      lastOwnerReply = now;
+      await message.reply("ارحب اونر السيرفر تاج راسي");
+    }
+    return;
   }
+
+  const args = content.split(/\s+/);
+  const command = args[0].toLowerCase();
+
+  const managementCommands = [
+    "!addowner",
+    "!removeowner",
+    "!addmod",
+    "!removemod"
+  ];
+
+  if (!managementCommands.includes(command)) return;
+
+  // Only the main owner can manage staff
+  if (id !== OWNER_ID) {
+    return message.reply("هذا الأمر خاص بالأونر الأساسي ♡");
+  }
+
+  const target = message.mentions.users.first();
+
+  if (!target) {
+    return message.reply("منشن العضو أولًا.");
+  }
+
+  if (target.bot || target.id === OWNER_ID) {
+    return message.reply("ما نقدر نضيف هذا الحساب.");
+  }
+
+  let list;
+  let action;
+
+  if (command === "!addowner") {
+    list = permissions.owners;
+    action = "add";
+  } else if (command === "!removeowner") {
+    list = permissions.owners;
+    action = "remove";
+  } else if (command === "!addmod") {
+    list = permissions.mods;
+    action = "add";
+  } else if (command === "!removemod") {
+    list = permissions.mods;
+    action = "remove";
+  }
+
+  if (action === "add") {
+    if (list.includes(target.id)) {
+      return message.reply("العضو موجود بالقائمة بالفعل.");
+    }
+
+    list.push(target.id);
+  } else {
+    if (!list.includes(target.id)) {
+      return message.reply("العضو مو موجود بالقائمة.");
+    }
+
+    const index = list.indexOf(target.id);
+    list.splice(index, 1);
+  }
+
+  savePermissions();
+
+  const messages = {
+    "!addowner": "تمت إضافة الأونر",
+    "!removeowner": "تمت إزالة الأونر",
+    "!addmod": "تمت إضافة المود",
+    "!removemod": "تمت إزالة المود"
+  };
+
+  await message.reply(`${messages[command]}: ${target.tag} ♡`);
 });
 
 client.on("interactionCreate", async interaction => {
   if (!interaction.isChatInputCommand()) return;
 
-  if (interaction.user.id !== OWNER_ID) {
-    return interaction.reply({
-      content: "هذا الأمر خاص بأونر السيرفر ♡",
-      ephemeral: true
-    });
-  }
-
   if (interaction.commandName === "dm") {
+    if (!isStaff(interaction.user.id)) {
+      return interaction.reply({
+        content: "ما عندك صلاحية استخدام هذا الأمر.",
+        ephemeral: true
+      });
+    }
+
     const member = interaction.options.getUser("member");
     const content = interaction.options.getString("message");
 
     try {
       await member.send(content);
+
       await interaction.reply({
         content: `تم إرسال الرسالة إلى ${member.tag} ♡`,
         ephemeral: true
       });
-    } catch {
+    } catch (error) {
       await interaction.reply({
         content: "ما قدرت أرسل الرسالة، يمكن الخاص مقفل.",
         ephemeral: true
       });
     }
-  }
-
-  if (
-    interaction.commandName === "staff_add" ||
-    interaction.commandName === "staff_remove"
-  ) {
-    const user = interaction.options.getUser("member");
-    const roleName = interaction.options.getString("role");
-    const guild = interaction.guild;
-
-    let role = guild.roles.cache.find(r => r.name === roleName);
-
-    if (!role && interaction.commandName === "staff_add") {
-      role = await guild.roles.create({ name: roleName });
-    }
-
-    if (!role) {
-      return interaction.reply({
-        content: "ما لقيت هذي الرتبة.",
-        ephemeral: true
-      });
-    }
-
-    const target = await guild.members.fetch(user.id);
-
-    if (interaction.commandName === "staff_add") {
-      await target.roles.add(role);
-      return interaction.reply({
-        content: `تمت إضافة رتبة ${roleName} إلى ${user.tag} ♡`,
-        ephemeral: true
-      });
-    }
-
-    await target.roles.remove(role);
-    return interaction.reply({
-      content: `تمت إزالة رتبة ${roleName} من ${user.tag}.`,
-      ephemeral: true
-    });
   }
 });
 

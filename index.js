@@ -1,4 +1,5 @@
 
+
 const {
   Client,
   GatewayIntentBits,
@@ -160,56 +161,109 @@ function getTargetId(message) {
   return ids && ids.length ? ids[0] : null;
 }
 
-async function sendLog(guild, type, data) {
-  try {
-    const channelId = LOG_CHANNELS[type];
-    if (!channelId) return;
+// =========================
+// MODERATION LOGS
+// =========================
 
-    const channel = await guild.channels.fetch(channelId);
+async function sendLog(guild, type, data) {
+  const channelId = LOG_CHANNELS[type];
+
+  if (!channelId) {
+    console.error("[LOG] Unknown log type:", type);
+    return false;
+  }
+
+  try {
+    console.log(`[LOG] Sending ${type} log to ${channelId}`);
+
+    const channel = await client.channels.fetch(channelId);
+
     if (!channel || !channel.isTextBased()) {
-      console.error("Log channel not found:", channelId);
-      return;
+      console.error("[LOG] Channel not found or not text-based:", channelId);
+      return false;
     }
+
+    const now = Math.floor(Date.now() / 1000);
 
     const embed = new EmbedBuilder()
       .setColor(data.color || 0x9b83b8)
-      .setTitle(data.title)
+      .setTitle(data.title || "Moderation Log")
+      .setDescription(
+        `**العضو:** ${data.userId ? `<@${data.userId}>` : "غير معروف"}\n` +
+        `**بواسطة:** ${data.actorId ? `<@${data.actorId}>` : "غير معروف"}`
+      )
       .addFields(
         {
-          name: "العضو",
-          value: data.userText || "غير معروف",
-          inline: true
-        },
-        {
-          name: "بواسطة",
-          value: data.actorText || "غير معروف",
+          name: "اسم العضو",
+          value: String(data.userText || "غير معروف"),
           inline: true
         },
         {
           name: "السبب",
-          value: data.reason || "غير محدد",
+          value: String(data.reason || "غير محدد"),
+          inline: true
+        },
+        {
+          name: "معرّف العضو",
+          value: String(data.userId || "غير معروف"),
+          inline: false
+        },
+        {
+          name: "التاريخ والوقت",
+          value: `<t:${now}:F>`,
           inline: false
         }
       )
+      .setFooter({ text: "uwu moderation logs" })
       .setTimestamp();
-
-    if (data.userId) {
-      embed.addFields({
-        name: "ID",
-        value: data.userId,
-        inline: true
-      });
-    }
 
     if (data.avatar) {
       embed.setThumbnail(data.avatar);
     }
 
-    await channel.send({ embeds: [embed] });
+    try {
+      await channel.send({ embeds: [embed] });
+      console.log(`[LOG] ${type} log sent successfully.`);
+      return true;
+    } catch (embedError) {
+      console.error("[LOG] Embed failed, trying text log:", embedError);
+
+      await channel.send({
+        content:
+          `**${data.title || "Moderation Log"}**\n` +
+          `العضو: ${data.userText || "غير معروف"}\n` +
+          `بواسطة: ${data.actorText || "غير معروف"}\n` +
+          `السبب: ${data.reason || "غير محدد"}\n` +
+          `ID: ${data.userId || "غير معروف"}\n` +
+          `التاريخ: <t:${now}:F>\n` +
+          (data.avatar ? data.avatar : "")
+      });
+
+      console.log(`[LOG] Text log sent for ${type}.`);
+      return true;
+    }
   } catch (error) {
-    console.error("Log error:", error);
+    console.error(`[LOG] Failed to send ${type} log:`, error);
+    return false;
   }
 }
+
+async function sendModerationLog(message, type, title, target, reason, color) {
+  return sendLog(message.guild, type, {
+    title,
+    userText: target.tag || target.username || "Unknown",
+    userId: target.id,
+    actorText: message.author.tag,
+    actorId: message.author.id,
+    reason,
+    avatar: target.displayAvatarURL({ size: 512 }),
+    color
+  });
+}
+
+// =========================
+// PUNISHMENTS
+// =========================
 
 async function startPunishment(message, target, type) {
   if (!isStaff(message.author.id)) {
@@ -262,11 +316,9 @@ async function startPunishment(message, target, type) {
       { label: "إلغاء", value: "cancel" }
     ]);
 
-  const row = new ActionRowBuilder().addComponents(menu);
-
   const prompt = await message.reply({
     content: `اختاري سبب تطبيق ${setting.display} على ${target}.`,
-    components: [row]
+    components: [new ActionRowBuilder().addComponents(menu)]
   });
 
   const collector = prompt.createMessageComponentCollector({
@@ -286,7 +338,6 @@ async function startPunishment(message, target, type) {
         content: "تم إلغاء العقوبة.",
         components: []
       });
-
       collector.stop();
       return;
     }
@@ -295,6 +346,7 @@ async function startPunishment(message, target, type) {
       await message.guild.roles.fetch();
 
       const currentTarget = await message.guild.members.fetch(target.id);
+
       const currentBlockReason = getPunishmentBlockReason(
         message.guild,
         currentTarget,
@@ -343,11 +395,10 @@ async function startPunishment(message, target, type) {
       let oldRoles = [];
 
       if (type === "noroles") {
-        oldRoles = currentTarget.roles.cache.filter(r =>
-          r.id !== message.guild.id
+        oldRoles = currentTarget.roles.cache.filter(
+          r => r.id !== message.guild.id && r.id !== role.id
         );
 
-        // رفض العقوبة كاملة إذا فيه أي رتبة لا يستطيع البوت سحبها
         const blockedRole = oldRoles.find(r =>
           r.managed || r.position >= botMember.roles.highest.position
         );
@@ -361,19 +412,30 @@ async function startPunishment(message, target, type) {
           return;
         }
 
-        if (oldRoles.some(r => r.id === role.id)) {
-          oldRoles = oldRoles.filter(r => r.id !== role.id);
+        // Save old roles, then apply the punishment.
+        const savedRoleIds = oldRoles.map(r => r.id);
+
+        try {
+          if (savedRoleIds.length) {
+            await currentTarget.roles.remove(savedRoleIds);
+          }
+
+          await currentTarget.roles.add(role);
+
+          permissions.noroles[currentTarget.id] = savedRoleIds;
+          savePermissions();
+        } catch (roleError) {
+          // Try to restore roles if applying No Roles fails.
+          try {
+            if (savedRoleIds.length) {
+              await currentTarget.roles.add(savedRoleIds);
+            }
+          } catch (restoreError) {
+            console.error("[NOROLES] Restore error:", restoreError);
+          }
+
+          throw roleError;
         }
-
-        // إضافة رتبة العقوبة ثم إزالة الرتب السابقة
-        await currentTarget.roles.add(role);
-
-        if (oldRoles.length) {
-          await currentTarget.roles.remove(oldRoles.map(r => r.id));
-        }
-
-        permissions.noroles[currentTarget.id] = oldRoles.map(r => r.id);
-        savePermissions();
       } else {
         await currentTarget.roles.add(role);
       }
@@ -386,21 +448,20 @@ async function startPunishment(message, target, type) {
       });
 
       if (type === "noroles" || type === "black") {
-        await sendLog(message.guild, type, {
-          title: `تطبيق ${setting.display}`,
-          userText: `${currentTarget.user.tag}`,
-          userId: currentTarget.id,
-          actorText: `${message.author.tag}`,
-          reason: interaction.values[0],
-          avatar: currentTarget.user.displayAvatarURL({ size: 256 }),
-          color: 0x9b83b8
-        });
+        await sendModerationLog(
+          message,
+          type,
+          `تطبيق ${setting.display}`,
+          currentTarget.user,
+          interaction.values[0],
+          0x9b83b8
+        );
       }
 
       collector.stop();
 
     } catch (error) {
-      console.error("Punishment error:", error);
+      console.error(`[${type.toUpperCase()}] Punishment error:`, error);
 
       await interaction.update({
         content: "ما قدرت أطبق العقوبة. تأكدي من الصلاحيات وترتيب الرتب.",
@@ -467,12 +528,6 @@ async function removePunishment(message, target, type) {
           oldRole.position < botMember.roles.highest.position;
       });
 
-      // تحقق من إمكانية استعادة الرتب قبل فك العقوبة
-      const missingRoles = oldRoles.filter(roleId => {
-        const oldRole = message.guild.roles.cache.get(roleId);
-        return !oldRole;
-      });
-
       await currentTarget.roles.remove(role);
 
       if (restorable.length) {
@@ -482,29 +537,25 @@ async function removePunishment(message, target, type) {
       delete permissions.noroles[currentTarget.id];
       savePermissions();
 
-      await message.reply(
-        `تم فك No Roles عن ${currentTarget}.` +
-        (missingRoles.length ? "\nبعض الرتب المحذوفة لم تعد موجودة." : "")
-      );
+      await message.reply(`تم فك No Roles عن ${currentTarget}.`);
     } else {
       await currentTarget.roles.remove(role);
       await message.reply(`تم فك ${roleNames[type]} عن ${currentTarget}.`);
     }
 
     if (type === "noroles" || type === "black") {
-      await sendLog(message.guild, type, {
-        title: `فك ${roleNames[type]}`,
-        userText: currentTarget.user.tag,
-        userId: currentTarget.id,
-        actorText: message.author.tag,
-        reason: "فك العقوبة",
-        avatar: currentTarget.user.displayAvatarURL({ size: 256 }),
-        color: 0x63a88b
-      });
+      await sendModerationLog(
+        message,
+        type,
+        `فك ${roleNames[type]}`,
+        currentTarget.user,
+        "فك العقوبة",
+        0x63a88b
+      );
     }
 
   } catch (error) {
-    console.error("Remove punishment error:", error);
+    console.error(`[${type.toUpperCase()}] Remove error:`, error);
 
     return message.reply(
       "ما قدرت أفك العقوبة. تأكدي من الصلاحيات وترتيب الرتب."
@@ -512,14 +563,19 @@ async function removePunishment(message, target, type) {
   }
 }
 
-// Ban menu
+// =========================
+// BAN
+// =========================
+
 async function startBan(message, target) {
+  console.log("[BAN] Command received:", message.content);
+
   if (!isStaff(message.author.id)) {
     return message.reply("ما عندك صلاحية.");
   }
 
   if (!target) {
-    return message.reply("منشن العضو أولًا.");
+    return message.reply("ما لقيت العضو. منشنه بالطريقة الصحيحة.");
   }
 
   const blockReason = getPunishmentBlockReason(
@@ -601,24 +657,25 @@ async function startBan(message, target) {
       });
 
       await interaction.update({
-        content: `تم حظر ${currentTarget.user.tag}.\nالسبب: ${interaction.values[0]}`,
+        content:
+          `تم حظر ${currentTarget.user.tag}.\n` +
+          `السبب: ${interaction.values[0]}`,
         components: []
       });
 
-      await sendLog(message.guild, "ban", {
-        title: "تم حظر عضو",
-        userText: currentTarget.user.tag,
-        userId: currentTarget.id,
-        actorText: message.author.tag,
-        reason: interaction.values[0],
-        avatar: currentTarget.user.displayAvatarURL({ size: 256 }),
-        color: 0xb65d69
-      });
+      await sendModerationLog(
+        message,
+        "ban",
+        "تم حظر عضو",
+        currentTarget.user,
+        interaction.values[0],
+        0xb65d69
+      );
 
       collector.stop();
 
     } catch (error) {
-      console.error("Ban error:", error);
+      console.error("[BAN] Error:", error);
 
       await interaction.update({
         content: "ما قدرت أنفذ الباند. تأكدي من صلاحية Ban Members وترتيب الرتب.",
@@ -639,7 +696,10 @@ async function startBan(message, target) {
   });
 }
 
-// Unban
+// =========================
+// UNBAN
+// =========================
+
 async function unbanMember(message, targetId) {
   if (!isStaff(message.author.id)) {
     return message.reply("ما عندك صلاحية.");
@@ -669,18 +729,17 @@ async function unbanMember(message, targetId) {
 
     await message.reply(`تم فك الباند عن ${banEntry.user.tag}.`);
 
-    await sendLog(message.guild, "ban", {
-      title: "تم فك حظر عضو",
-      userText: banEntry.user.tag,
-      userId: targetId,
-      actorText: message.author.tag,
-      reason: "فك الباند",
-      avatar: banEntry.user.displayAvatarURL({ size: 256 }),
-      color: 0x63a88b
-    });
+    await sendModerationLog(
+      message,
+      "ban",
+      "تم فك حظر عضو",
+      banEntry.user,
+      "فك الباند",
+      0x63a88b
+    );
 
   } catch (error) {
-    console.error("Unban error:", error);
+    console.error("[UNBAN] Error:", error);
 
     return message.reply(
       "ما قدرت أفك الباند. تأكدي من آيدي العضو وصلاحية Ban Members."
@@ -688,9 +747,13 @@ async function unbanMember(message, targetId) {
   }
 }
 
-// Register slash commands
+// =========================
+// READY AND SLASH COMMANDS
+// =========================
+
 client.once("ready", async () => {
   console.log(`Logged in as ${client.user.tag}`);
+  console.log("uwu commands are ready!");
 
   client.user.setPresence({
     activities: [
@@ -698,8 +761,6 @@ client.once("ready", async () => {
     ],
     status: "idle"
   });
-
-  console.log("uwu commands are ready!");
 
   try {
     const rest = new REST({ version: "10" }).setToken(TOKEN);
@@ -734,7 +795,10 @@ client.once("ready", async () => {
   }
 });
 
-// Slash command handler
+// =========================
+// SLASH DM
+// =========================
+
 client.on("interactionCreate", async interaction => {
   if (!interaction.isChatInputCommand()) return;
   if (interaction.commandName !== "dm") return;
@@ -866,13 +930,18 @@ client.on("interactionCreate", async interaction => {
   });
 });
 
-// Message handler
+// =========================
+// MESSAGE COMMANDS
+// =========================
+
 client.on("messageCreate", async message => {
   if (message.author.bot || !message.guild) return;
 
   const id = message.author.id;
   const content = message.content.trim();
   const lower = content.toLowerCase();
+
+  console.log("[MESSAGE]", message.author.tag, content);
 
   if (lower.includes("السلام عليكم")) {
     await message.reply("وعليكم السلام ورحمة الله وبركاته ♡");
@@ -881,27 +950,6 @@ client.on("messageCreate", async message => {
 
   const args = content.split(/\s+/);
   const command = args[0].toLowerCase();
-
-  // Bare commands must be handled before owner auto-reply
-  const bareCommands = [
-    "برا", "ban", "باند",
-    "فك", "unban"
-  ];
-
-  if (
-    isOwner(id) &&
-    !content.startsWith("!") &&
-    !bareCommands.includes(command)
-  ) {
-    const now = Date.now();
-
-    if (now - lastOwnerReply >= COOLDOWN) {
-      lastOwnerReply = now;
-      await message.reply("ارحبي أميرة السيرفر ♡");
-    }
-
-    return;
-  }
 
   // Staff lists
   if (["!owners", "!mods", "!staff", "!admins"].includes(command)) {
@@ -1014,12 +1062,13 @@ client.on("messageCreate", async message => {
   }
 
   // Unban commands
-  if (command === "فك" || command === "unban") {
+  if (["فك", "unban", "!unban"].includes(command)) {
     return unbanMember(message, getTargetId(message));
   }
 
-  // Ban commands
-  if (["برا", "ban", "باند"].includes(command)) {
+  // Ban commands - prefix and no prefix
+  if (["برا", "ban", "باند", "!برا", "!ban", "!باند"].includes(command)) {
+    console.log("[BAN] Alias matched:", command);
     const target = await getTarget(message);
     return startBan(message, target);
   }
@@ -1042,10 +1091,7 @@ client.on("messageCreate", async message => {
   }
 
   // Add punishments
-  if (
-    command === "!black" ||
-    command === "!noroles"
-  ) {
+  if (command === "!black" || command === "!noroles") {
     const target = await getTarget(message);
 
     return startPunishment(
@@ -1055,7 +1101,7 @@ client.on("messageCreate", async message => {
     );
   }
 
-  // Mute commands and words
+  // Mute
   const muteWord = ["اسكت", "اخرس", "mute"].some(word =>
     lower === word || lower.startsWith(word + " ")
   );
@@ -1064,9 +1110,22 @@ client.on("messageCreate", async message => {
     const target = await getTarget(message);
     return startPunishment(message, target, "mute");
   }
+
+  // Owner greeting after command checks
+  if (isOwner(id) && !content.startsWith("!")) {
+    const now = Date.now();
+
+    if (now - lastOwnerReply >= COOLDOWN) {
+      lastOwnerReply = now;
+      await message.reply("ارحبي أميرة السيرفر ♡");
+    }
+  }
 });
 
-// Error handling
+// =========================
+// ERROR HANDLING
+// =========================
+
 client.on("error", error => {
   console.error("Discord client error:", error);
 });

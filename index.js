@@ -1,5 +1,4 @@
 
-
 const {
   Client,
   GatewayIntentBits,
@@ -333,16 +332,25 @@ async function startPunishment(message, target, type) {
       });
     }
 
-    if (interaction.values[0] === "cancel") {
-      await interaction.update({
-        content: "تم إلغاء العقوبة.",
-        components: []
-      });
-      collector.stop();
-      return;
-    }
-
     try {
+      // تأكيد التفاعل فورًا حتى لا تنتهي مهلته
+      await interaction.deferUpdate();
+
+      const updatePrompt = async content => {
+        await prompt.edit({
+          content,
+          components: []
+        }).catch(error => {
+          console.error("[PUNISHMENT] Prompt edit error:", error);
+        });
+      };
+
+      if (interaction.values[0] === "cancel") {
+        await updatePrompt("تم إلغاء العقوبة.");
+        collector.stop();
+        return;
+      }
+
       await message.guild.roles.fetch();
 
       const currentTarget = await message.guild.members.fetch(target.id);
@@ -354,10 +362,7 @@ async function startPunishment(message, target, type) {
       );
 
       if (currentBlockReason) {
-        await interaction.update({
-          content: currentBlockReason,
-          components: []
-        });
+        await updatePrompt(currentBlockReason);
         collector.stop();
         return;
       }
@@ -366,28 +371,19 @@ async function startPunishment(message, target, type) {
       const botMember = message.guild.members.me;
 
       if (!role) {
-        await interaction.update({
-          content: `ما لقيت رتبة ${setting.title}.`,
-          components: []
-        });
+        await updatePrompt(`ما لقيت رتبة ${setting.title}.`);
         collector.stop();
         return;
       }
 
       if (!botMember.permissions.has(PermissionFlagsBits.ManageRoles)) {
-        await interaction.update({
-          content: "البوت يحتاج صلاحية Manage Roles.",
-          components: []
-        });
+        await updatePrompt("البوت يحتاج صلاحية Manage Roles.");
         collector.stop();
         return;
       }
 
       if (role.position >= botMember.roles.highest.position) {
-        await interaction.update({
-          content: "رتبة العقوبة أعلى من رتبة البوت أو مساوية لها.",
-          components: []
-        });
+        await updatePrompt("رتبة العقوبة أعلى من رتبة البوت أو مساوية لها.");
         collector.stop();
         return;
       }
@@ -404,15 +400,13 @@ async function startPunishment(message, target, type) {
         );
 
         if (blockedRole) {
-          await interaction.update({
-            content: `ما أقدر أنفذ No Roles لأن رتبة العضو (${blockedRole.name}) أعلى من رتبة البوت أو لا يمكن إدارتها.`,
-            components: []
-          });
+          await updatePrompt(
+            `ما أقدر أنفذ No Roles لأن رتبة العضو (${blockedRole.name}) أعلى من رتبة البوت أو لا يمكن إدارتها.`
+          );
           collector.stop();
           return;
         }
 
-        // Save old roles, then apply the punishment.
         const savedRoleIds = oldRoles.map(r => r.id);
 
         try {
@@ -425,7 +419,6 @@ async function startPunishment(message, target, type) {
           permissions.noroles[currentTarget.id] = savedRoleIds;
           savePermissions();
         } catch (roleError) {
-          // Try to restore roles if applying No Roles fails.
           try {
             if (savedRoleIds.length) {
               await currentTarget.roles.add(savedRoleIds);
@@ -440,12 +433,10 @@ async function startPunishment(message, target, type) {
         await currentTarget.roles.add(role);
       }
 
-      await interaction.update({
-        content:
-          `تم تطبيق ${setting.display} على ${currentTarget}.\n` +
-          `السبب: ${interaction.values[0]}`,
-        components: []
-      });
+      await updatePrompt(
+        `تم تطبيق ${setting.display} على ${currentTarget}.\n` +
+        `السبب: ${interaction.values[0]}`
+      );
 
       if (type === "noroles" || type === "black") {
         await sendModerationLog(
@@ -463,7 +454,7 @@ async function startPunishment(message, target, type) {
     } catch (error) {
       console.error(`[${type.toUpperCase()}] Punishment error:`, error);
 
-      await interaction.update({
+      await prompt.edit({
         content: "ما قدرت أطبق العقوبة. تأكدي من الصلاحيات وترتيب الرتب.",
         components: []
       }).catch(() => {});
@@ -614,16 +605,25 @@ async function startBan(message, target) {
       });
     }
 
-    if (interaction.values[0] === "cancel") {
-      await interaction.update({
-        content: "تم إلغاء الباند.",
-        components: []
-      });
-      collector.stop();
-      return;
-    }
-
     try {
+      // تأكيد التفاعل فورًا حتى لا تنتهي مهلته
+      await interaction.deferUpdate();
+
+      const updatePrompt = async content => {
+        await prompt.edit({
+          content,
+          components: []
+        }).catch(error => {
+          console.error("[BAN] Prompt edit error:", error);
+        });
+      };
+
+      if (interaction.values[0] === "cancel") {
+        await updatePrompt("تم إلغاء الباند.");
+        collector.stop();
+        return;
+      }
+
       const currentTarget = await message.guild.members.fetch(target.id);
 
       const currentBlockReason = getPunishmentBlockReason(
@@ -633,10 +633,7 @@ async function startBan(message, target) {
       );
 
       if (currentBlockReason) {
-        await interaction.update({
-          content: currentBlockReason,
-          components: []
-        });
+        await updatePrompt(currentBlockReason);
         collector.stop();
         return;
       }
@@ -644,10 +641,7 @@ async function startBan(message, target) {
       const botMember = message.guild.members.me;
 
       if (!botMember.permissions.has(PermissionFlagsBits.BanMembers)) {
-        await interaction.update({
-          content: "البوت يحتاج صلاحية Ban Members.",
-          components: []
-        });
+        await updatePrompt("البوت يحتاج صلاحية Ban Members.");
         collector.stop();
         return;
       }
@@ -656,12 +650,10 @@ async function startBan(message, target) {
         reason: interaction.values[0]
       });
 
-      await interaction.update({
-        content:
-          `تم حظر ${currentTarget.user.tag}.\n` +
-          `السبب: ${interaction.values[0]}`,
-        components: []
-      });
+      await updatePrompt(
+        `تم حظر ${currentTarget.user.tag}.\n` +
+        `السبب: ${interaction.values[0]}`
+      );
 
       await sendModerationLog(
         message,
@@ -677,7 +669,7 @@ async function startBan(message, target) {
     } catch (error) {
       console.error("[BAN] Error:", error);
 
-      await interaction.update({
+      await prompt.edit({
         content: "ما قدرت أنفذ الباند. تأكدي من صلاحية Ban Members وترتيب الرتب.",
         components: []
       }).catch(() => {});

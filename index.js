@@ -89,6 +89,32 @@ function getRole(guild, name) {
   );
 }
 
+// Protection against punishing staff, bots, and higher-ranked members
+function getPunishmentBlockReason(guild, target) {
+  if (!target) {
+    return "ما لقيت العضو.";
+  }
+
+  if (target.user.bot) {
+    return "ما تقدر تطبق العقوبة على البوتات.";
+  }
+
+  if (isStaff(target.id)) {
+    return "ما أقدر أعاقب الأونر أو المود ♡";
+  }
+
+  const botMember = guild.members.me;
+
+  if (
+    !botMember ||
+    target.roles.highest.position >= botMember.roles.highest.position
+  ) {
+    return "رتبته نفس البوت أو أعلى، هذا الشخص بالكولكشن.";
+  }
+
+  return null;
+}
+
 // Accept a mention, a raw ID, or a reply
 async function getTarget(message) {
   const mentioned = message.mentions.members.first();
@@ -125,8 +151,14 @@ async function startPunishment(message, target, type) {
     return message.reply("منشن العضو أو اكتب الآيدي.");
   }
 
-  if (target.id === message.author.id || target.user.bot) {
-    return message.reply("ما تقدر تطبق العقوبة على هذا العضو.");
+  // Check before showing the punishment menu
+  const blockReason = getPunishmentBlockReason(
+    message.guild,
+    target
+  );
+
+  if (blockReason) {
+    return message.reply(blockReason);
   }
 
   const settings = {
@@ -193,6 +225,24 @@ async function startPunishment(message, target, type) {
     try {
       await message.guild.roles.fetch();
 
+      // Fetch the target again before applying punishment
+      const currentTarget = await message.guild.members.fetch(target.id);
+
+      const currentBlockReason = getPunishmentBlockReason(
+        message.guild,
+        currentTarget
+      );
+
+      if (currentBlockReason) {
+        await interaction.update({
+          content: currentBlockReason,
+          components: []
+        });
+
+        collector.stop();
+        return;
+      }
+
       const role = getRole(message.guild, setting.title);
       const botMember = message.guild.members.me;
 
@@ -227,7 +277,7 @@ async function startPunishment(message, target, type) {
       }
 
       if (type === "noroles") {
-        const oldRoles = target.roles.cache
+        const oldRoles = currentTarget.roles.cache
           .filter(role =>
             role.id !== message.guild.id &&
             !role.managed &&
@@ -235,21 +285,21 @@ async function startPunishment(message, target, type) {
           )
           .map(role => role.id);
 
-        permissions.noroles[target.id] = oldRoles;
+        permissions.noroles[currentTarget.id] = oldRoles;
         savePermissions();
 
         if (oldRoles.length) {
-          await target.roles.remove(oldRoles);
+          await currentTarget.roles.remove(oldRoles);
         }
 
-        await target.roles.add(role);
+        await currentTarget.roles.add(role);
       } else {
-        await target.roles.add(role);
+        await currentTarget.roles.add(role);
       }
 
       await interaction.update({
         content:
-          `تم تطبيق ${setting.display} على ${target} ♡\n` +
+          `تم تطبيق ${setting.display} على ${currentTarget} ♡\n` +
           `السبب: ${interaction.values[0]}`,
         components: []
       });

@@ -1,4 +1,3 @@
-
 const {
   Client,
   GatewayIntentBits,
@@ -24,7 +23,7 @@ const GUILD_ID = process.env.GUILD_ID;
 
 const COOLDOWN = 10 * 60 * 1000;
 const DM_LIMIT = 10;
-let lastOwnerReply = 0;
+const ownerCooldowns = new Map();
 
 const LOG_CHANNELS = {
   noroles: "1580944288395829248"
@@ -60,7 +59,7 @@ function loadPermissions() {
       permissions = {
         owners: Array.isArray(data.owners) ? data.owners : [],
         mods: Array.isArray(data.mods) ? data.mods : [],
-        noroles: data.noroles || {}
+        noroles: data.noroles && typeof data.noroles === "object" ? data.noroles : {}
       };
     }
   } catch (error) {
@@ -462,6 +461,11 @@ client.once("ready", async () => {
   });
 
   try {
+    const guild = await client.guilds.fetch(GUILD_ID).catch(() => null);
+    if (guild) {
+      await guild.members.fetch().catch(() => {});
+    }
+
     const rest = new REST({ version: "10" }).setToken(TOKEN);
 
     await rest.put(
@@ -573,6 +577,8 @@ client.on("interactionCreate", async interaction => {
       });
     }
 
+    await interaction.deferReply({ ephemeral: true });
+
     for (const id of ids) {
       try {
         const member = await interaction.guild.members.fetch(id);
@@ -582,13 +588,10 @@ client.on("interactionCreate", async interaction => {
     }
 
     if (!recipients.length) {
-      return interaction.reply({
-        content: "ما لقيت أعضاء صالحين للإرسال لهم.",
-        ephemeral: true
-      });
+      return interaction.editReply(
+        "ما لقيت أعضاء صالحين للإرسال لهم."
+      );
     }
-
-    await interaction.deferReply({ ephemeral: true });
   }
 
   if (!recipients.length) {
@@ -826,10 +829,11 @@ client.on("messageCreate", async message => {
   // Owner greeting
   if (isOwner(id) && !content.startsWith("!")) {
     const now = Date.now();
+    const lastReply = ownerCooldowns.get(id) || 0;
 
-    if (now - lastOwnerReply >= COOLDOWN) {
-      lastOwnerReply = now;
-      await message.reply("ارحبي امورة السيرفر ও");
+    if (now - lastReply >= COOLDOWN) {
+      ownerCooldowns.set(id, now);
+      await message.reply("ارحبي اميرة السيرفر ও");
     }
   }
 });

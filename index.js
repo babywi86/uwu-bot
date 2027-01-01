@@ -457,10 +457,15 @@ client.once("ready", async () => {
   console.log("uwu commands are ready!");
 
   client.user.setPresence({
-    activities: [
-      { name: "Elian .", type: ActivityType.Listening }
-    ],
-    status: "idle"
+    activities: admin.settings.presence.activityText
+      ? [{ name: admin.settings.presence.activityText, type: ({
+          Playing: ActivityType.Playing,
+          Watching: ActivityType.Watching,
+          Listening: ActivityType.Listening,
+          Competing: ActivityType.Competing
+        })[admin.settings.presence.activityType] ?? ActivityType.Playing }]
+      : [],
+    status: admin.settings.presence.status || "idle"
   });
 
   try {

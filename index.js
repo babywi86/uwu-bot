@@ -84,6 +84,9 @@ function isStaff(id) {
   return isOwner(id) || permissions.mods.includes(id);
 }
 
+const { createAdminSystem } = require("./lib/admin-system");
+const admin = createAdminSystem(client, { ownerId: OWNER_ID, isOwner, getPermissions: () => permissions });
+
 function getRole(guild, name) {
   const wanted = name.trim().toLowerCase();
 
@@ -520,6 +523,9 @@ client.on("interactionCreate", async interaction => {
   if (!interaction.isChatInputCommand()) return;
 
   if (!["dm", "dmall"].includes(interaction.commandName)) return;
+  if (!admin.isCommandEnabled("/" + interaction.commandName)) {
+    return interaction.reply({ content: "هذا الأمر متوقف حاليًا من لوحة الأونر.", ephemeral: true });
+  }
 
   if (!isStaff(interaction.user.id)) {
     return interaction.reply({
@@ -703,7 +709,14 @@ client.on("messageCreate", async message => {
     return;
   }
 
-  const command = content.split(/\s+/)[0].toLowerCase();
+  if (await admin.handleMessage(message)) return;
+
+  let command = content.split(/\s+/)[0].toLowerCase();
+  const configuredPrefix = admin.settings.prefix || "!";
+  if (configuredPrefix !== "!" && command.startsWith(configuredPrefix)) command = "!" + command.slice(configuredPrefix.length);
+  command = admin.resolveCommand(command);
+  if (command.startsWith("!") && !admin.isCommandEnabled(command)) return message.reply("هذا الأمر متوقف حاليًا من لوحة الأونر.");
+  if (command.startsWith("!") && !admin.hasCommandRole(message, command)) return message.reply("رتبتك غير مسموح لها باستخدام هذا الأمر.");
 
   // Staff lists
   if (["!owners", "!mods", "!staff", "!admins"].includes(command)) {
@@ -833,7 +846,7 @@ client.on("messageCreate", async message => {
 
     if (now - lastReply >= COOLDOWN) {
       ownerCooldowns.set(id, now);
-      await message.reply("ارحبي اميرة السيرفر ও");
+      await message.reply(admin.settings.welcomeMessage || "ارحبي اميرة السيرفر ও");
     }
   }
 });

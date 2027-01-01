@@ -526,6 +526,9 @@ client.on("interactionCreate", async interaction => {
   if (!admin.isCommandEnabled("/" + interaction.commandName)) {
     return interaction.reply({ content: "هذا الأمر متوقف حاليًا من لوحة الأونر.", ephemeral: true });
   }
+  if (!admin.hasCommandRole(interaction, "/" + interaction.commandName)) {
+    return interaction.reply({ content: "رتبتك غير مسموح لها باستخدام هذا الأمر.", ephemeral: true });
+  }
 
   if (!isStaff(interaction.user.id)) {
     return interaction.reply({

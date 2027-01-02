@@ -10,7 +10,7 @@ Discord bot built on Node.js 20+ and discord.js v14. This release extends the or
 ## Setup
 1. Run `npm install`.
 2. Copy `.env.example` to `.env` locally, or configure the values as Replit Secrets.
-3. Set `DISCORD_TOKEN`, `OWNER_ID`, `CLIENT_ID`, and `GUILD_ID`. Optionally set `FATECORE_BOT_ID` to the exact FateCore bot ID.
+3. Set `DISCORD_TOKEN`, `OWNER_ID`, `CLIENT_ID`, and `GUILD_ID`.
 4. Run `npm start`.
 
 ## Replit
@@ -25,21 +25,18 @@ Import this branch/repository into Replit, select Node.js 20+, add the variables
 - Change prefix and owner greeting.
 - Enable/disable command groups and individual commands.
 - Configure allowed role IDs and aliases.
-- Review captured FateCore observations.
+
 
 ### `#cmd` — command directory
-Lists existing bot commands by category and captured FateCore observations. Captured observations are reference material, not executable command implementations.
+Lists the working bot commands in interactive categories. Message commands are available with the `#` prefix; existing legacy prefixes remain supported.
 
 ## Persistent data
 Runtime JSON files are created in `data/`:
 - `settings.json`: prefix, greeting, feature flags and presence.
 - `commands.json`: enabled state, role restrictions and aliases.
-- `fate-capture.json`: deduplicated visible FateCore messages, Embeds and component metadata.
+
 
 The original `permissions.json` continues to store owner/mod lists and No Roles role backups.
-
-## FateCore limitations
-The bot can observe only messages and component metadata visible to it in channels it can access. It cannot read another bot's private source code, hidden interaction logic, ephemeral responses it cannot see, or backend APIs. A captured button custom ID does not provide a supported way to execute the other bot's function. Equivalent functionality requires source code supplied with permission, an official API/SDK, or a documented integration from the FateCore developer.
 
 ## Discord limitations
 - Username/avatar updates are subject to Discord API permissions and rate limits.

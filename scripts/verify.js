@@ -11,8 +11,8 @@ const checks = [
   ["DM commands preserved", source.includes('name: "dm"') && source.includes('name: "dmall"')],
   ["VIP panel present", admin.includes('text==="#vip"')],
   ["command directory present", admin.includes('text==="#cmd"')],
-  ["FateCore capture persists", admin.includes('write(FILES.captures,captures)')],
-  ["FateCore component metadata captured", admin.includes("customId:c.customId") && admin.includes("options:(c.options||[])")],
+  ["hash-prefixed command compatibility", admin.includes('raw.startsWith("#")') && source.includes('command.startsWith("#")')],
+  ["capture system removed", !/FateCore|fate-capture|captures|async function capture/i.test(admin+source)],
   ["command role and alias controls", admin.includes("roleIds") && admin.includes("aliases")],
   ["persistent settings", admin.includes("settings.json") && admin.includes("commands.json")]
 ];

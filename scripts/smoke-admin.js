@@ -45,9 +45,32 @@ async function main() {
   assert.ok(commandGuide?.embeds?.length, "#cmd must send the command guide");
   assert.ok(commandGuide?.components?.length, "#cmd must include category navigation");
 
+  let presenceUpdate;
+  client.user.setPresence = async value => { presenceUpdate = value; };
+  let modalReply;
+  const interactionHandler = client.listeners("interactionCreate")[0];
+  const activityModal = {
+    customId: "uwu:submit:activity",
+    user: { id: "111111111111111111" },
+    fields: {
+      getTextInputValue: key => {
+        const fields = { type: "Listening", text: "Elian test" };
+        assert.ok(Object.hasOwn(fields, key), `Unexpected activity modal field lookup: ${key}`);
+        return fields[key];
+      }
+    },
+    isModalSubmit: () => true,
+    reply: async payload => { modalReply = payload; }
+  };
+  await interactionHandler(activityModal);
+  assert.equal(presenceUpdate?.activities?.[0]?.name, "Elian test");
+  assert.equal(presenceUpdate?.activities?.[0]?.type, 2);
+  assert.match(modalReply?.content || "", /تم تنفيذ العملية/);
+
   console.log("PASS admin module load");
   console.log("PASS resolveCommand export and command lookup");
   console.log("PASS #vip owner DM delivery");
   console.log("PASS #cmd command guide and category menu");
+  console.log("PASS VIP activity modal reads its actual type/text fields and updates presence");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

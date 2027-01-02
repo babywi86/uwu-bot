@@ -84,6 +84,9 @@ function isStaff(id) {
   return isOwner(id) || permissions.mods.includes(id);
 }
 
+const { createAdminSystem } = require("./lib/admin-system");
+const admin = createAdminSystem(client, { ownerId: OWNER_ID, isOwner, getPermissions: () => permissions });
+
 function getRole(guild, name) {
   const wanted = name.trim().toLowerCase();
 
@@ -454,10 +457,15 @@ client.once("ready", async () => {
   console.log("uwu commands are ready!");
 
   client.user.setPresence({
-    activities: [
-      { name: "Elian .", type: ActivityType.Listening }
-    ],
-    status: "idle"
+    activities: admin.settings.presence.activityText
+      ? [{ name: admin.settings.presence.activityText, type: ({
+          Playing: ActivityType.Playing,
+          Watching: ActivityType.Watching,
+          Listening: ActivityType.Listening,
+          Competing: ActivityType.Competing
+        })[admin.settings.presence.activityType] ?? ActivityType.Playing }]
+      : [],
+    status: admin.settings.presence.status || "idle"
   });
 
   try {
@@ -520,6 +528,12 @@ client.on("interactionCreate", async interaction => {
   if (!interaction.isChatInputCommand()) return;
 
   if (!["dm", "dmall"].includes(interaction.commandName)) return;
+  if (!admin.isCommandEnabled("/" + interaction.commandName)) {
+    return interaction.reply({ content: "هذا الأمر متوقف حاليًا من لوحة الأونر.", ephemeral: true });
+  }
+  if (!admin.hasCommandRole(interaction, "/" + interaction.commandName)) {
+    return interaction.reply({ content: "رتبتك غير مسموح لها باستخدام هذا الأمر.", ephemeral: true });
+  }
 
   if (!isStaff(interaction.user.id)) {
     return interaction.reply({
@@ -703,7 +717,15 @@ client.on("messageCreate", async message => {
     return;
   }
 
-  const command = content.split(/\s+/)[0].toLowerCase();
+  if (await admin.handleMessage(message)) return;
+
+  let command = content.split(/\s+/)[0].toLowerCase();
+  const configuredPrefix = admin.settings.prefix || "!";
+  if (command.startsWith("#")) command = "!" + command.slice(1);
+  else if (configuredPrefix !== "!" && command.startsWith(configuredPrefix)) command = "!" + command.slice(configuredPrefix.length);
+  command = admin.resolveCommand(command);
+  if (command.startsWith("!") && !admin.isCommandEnabled(command)) return message.reply("هذا الأمر متوقف حاليًا من لوحة الأونر.");
+  if (command.startsWith("!") && !admin.hasCommandRole(message, command)) return message.reply("رتبتك غير مسموح لها باستخدام هذا الأمر.");
 
   // Staff lists
   if (["!owners", "!mods", "!staff", "!admins"].includes(command)) {
@@ -827,13 +849,13 @@ client.on("messageCreate", async message => {
   }
 
   // Owner greeting
-  if (isOwner(id) && !content.startsWith("!")) {
+  if (isOwner(id) && !content.startsWith("!") && !content.startsWith("#")) {
     const now = Date.now();
     const lastReply = ownerCooldowns.get(id) || 0;
 
     if (now - lastReply >= COOLDOWN) {
       ownerCooldowns.set(id, now);
-      await message.reply("ارحبي اميرة السيرفر ও");
+      await message.reply(admin.settings.welcomeMessage || "ارحبي اميرة السيرفر ও");
     }
   }
 });

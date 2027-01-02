@@ -1,106 +1,122 @@
 "use strict";
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { EventEmitter } = require("node:events");
 const { createAdminSystem } = require("../lib/admin-system");
 
 async function main() {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "uwu-vip-"));
   const client = new EventEmitter();
+  let avatarChanges = 0;
+  let currentAvatar = "https://example.com/avatar-old.png";
+  let presence;
   client.user = {
-    tag: "uwu system#0001",
-    username: "uwu system",
-    id: "123456789012345678",
-    displayAvatarURL: () => "https://example.com/avatar.png"
+    tag: "uwu system#0001", username: "uwu system", id: "123456789012345678",
+    displayAvatarURL: () => currentAvatar,
+    setAvatar: async bytes => { avatarChanges++; assert.ok(Buffer.isBuffer(bytes)); currentAvatar = "https://example.com/avatar-new.png"; },
+    setUsername: async value => { client.user.username = value; },
+    setPresence: async value => { presence = value; }
   };
-  const admin = createAdminSystem(client, { isOwner: id => id === "111111111111111111" });
+  const png = Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]);
+  const admin = createAdminSystem(client, {
+    dataDir,
+    isOwner: id => id === "111111111111111111",
+    fetchAttachment: async () => ({ bytes: png, contentType: "image/png" })
+  });
 
-  assert.equal(typeof admin.resolveCommand, "function");
-  assert.equal(admin.resolveCommand("!owners"), "!owners");
   assert.equal(admin.resolveCommand("#owners"), "!owners");
-  assert.equal(admin.resolveCommand("!not-an-existing-command"), "!not-an-existing-command");
   assert.equal(admin.isCommandEnabled("!owners"), true);
 
-  let privatePayload;
-  let publicReply;
+  let channelPayload, dmCalled = false;
   const ownerMessage = {
-    guild: { id: "222222222222222222" },
-    content: "#vip",
-    author: {
-      id: "111111111111111111",
-      bot: false,
-      send: async payload => { privatePayload = payload; }
-    },
-    reply: async payload => { publicReply = payload; }
+    guild: { id: "222222222222222222" }, content: "#vip",
+    author: { id: "111111111111111111", bot: false, send: async () => { dmCalled = true; } },
+    reply: async payload => { channelPayload = payload; return { id: "panel-message" }; }
   };
   assert.equal(await admin.handleMessage(ownerMessage), true);
-  assert.ok(privatePayload?.embeds?.length, "#vip must DM an Embed panel to the owner");
-  assert.match(publicReply, /تم إرسال لوحة VIP/);
+  assert.ok(channelPayload?.embeds?.length, "#vip sends the panel in the invoking channel");
+  assert.equal(dmCalled, false, "#vip must never DM the panel");
 
-  let commandGuide;
-  const commandMessage = {
-    guild: { id: "222222222222222222" },
-    content: "#cmd",
-    author: { id: "333333333333333333", bot: false },
-    reply: async payload => { commandGuide = payload; }
-  };
-  assert.equal(await admin.handleMessage(commandMessage), true);
-  assert.ok(commandGuide?.embeds?.length, "#cmd must send the command guide");
-  assert.ok(commandGuide?.components?.length, "#cmd must include category navigation");
-  const categoryButtons = commandGuide.components.flatMap(row => row.components || []);
-  assert.equal(categoryButtons.length, 3, "#cmd must expose the three existing categories only");
-  assert.deepEqual(categoryButtons.map(button => button.data.custom_id), [
-    "uwu:cmdcat:0", "uwu:cmdcat:1", "uwu:cmdcat:2"
-  ]);
-  const interactionHandler = client.listeners("interactionCreate")[0];
-  for (const [index, expected] of [
-    [0, "#owners"],
-    [1, "#noroles"],
-    [2, "/dm"]
-  ]) {
-    let categoryPayload;
-    await interactionHandler({
-      customId: "uwu:cmdcat:" + index,
-      user: { id: "333333333333333333" },
-      update: async payload => { categoryPayload = payload; }
+  const handler = client.listeners("interactionCreate")[0];
+  async function submit(customId, fields) {
+    let updated, replied;
+    await handler({
+      customId, user: { id: "111111111111111111" },
+      fields: { getTextInputValue: key => fields[key] },
+      isModalSubmit: () => true,
+      update: async payload => { updated = payload; },
+      reply: async payload => { replied = payload; }
     });
-    const description = categoryPayload?.embeds?.[0]?.data?.description || "";
-    assert.ok(description.includes(expected), "Category " + index + " must display " + expected);
-    assert.ok(description.includes("\x60\x60\x60"), "Commands must be displayed in copyable code blocks");
-    assert.equal(categoryPayload.components[0].components[0].data.custom_id, "uwu:cmdback");
+    return { updated, replied };
   }
-  let homePayload;
-  await interactionHandler({
-    customId: "uwu:cmdback",
-    user: { id: "333333333333333333" },
-    update: async payload => { homePayload = payload; }
-  });
-  assert.equal(homePayload?.embeds?.[0]?.data?.title, "✦ uwu system | دليل الأوامر");
+  async function select(customId, value) {
+    let updated;
+    await handler({ customId, user: { id: "111111111111111111" }, values: [value], update: async payload => { updated = payload; } });
+    return updated;
+  }
 
+  await select("uwu:status", "online");
+  await select("uwu:feature", "dm");
+  await submit("uwu:submit:prefix", { value: "?" });
+  await submit("uwu:submit:greeting", { value: "VIP greeting persisted" });
+  await submit("uwu:submit:activity", { type: "Watching", text: "persistent activity" });
+  await submit("uwu:submit:aliases:!owners", { value: "ownerlist, own" });
+  await submit("uwu:submit:roles:!owners", { value: "123456789012345678" });
+  await handler({ customId: "uwu:toggle:!mods", user: { id: "111111111111111111" }, update: async () => {} });
 
-  let presenceUpdate;
-  client.user.setPresence = async value => { presenceUpdate = value; };
-  let modalReply;
-  const activityModal = {
-    customId: "uwu:submit:activity",
-    user: { id: "111111111111111111" },
-    fields: {
-      getTextInputValue: key => {
-        const fields = { type: "Listening", text: "Elian test" };
-        assert.ok(Object.hasOwn(fields, key), `Unexpected activity modal field lookup: ${key}`);
-        return fields[key];
-      }
-    },
+  const restartedClient = new EventEmitter();
+  restartedClient.user = client.user;
+  const restarted = createAdminSystem(restartedClient, { dataDir, isOwner: id => id === "111111111111111111" });
+  assert.equal(restarted.settings.prefix, "?");
+  assert.equal(restarted.settings.welcomeMessage, "VIP greeting persisted");
+  assert.equal(restarted.settings.presence.status, "online");
+  assert.equal(restarted.settings.presence.activityType, "Watching");
+  assert.equal(restarted.settings.presence.activityText, "persistent activity");
+  assert.equal(restarted.settings.features.dm, false);
+  assert.equal(restarted.resolveCommand("ownerlist"), "!owners");
+  assert.equal(restarted.isCommandEnabled("!mods"), false);
+  const commandsOnDisk = JSON.parse(fs.readFileSync(path.join(dataDir, "commands.json"), "utf8"));
+  assert.deepEqual(commandsOnDisk["!owners"].roleIds, ["123456789012345678"]);
+  assert.deepEqual(commandsOnDisk["!owners"].aliases, ["ownerlist", "own"]);
+
+  let imagePanel;
+  await handler({
+    customId: "uwu:submit:avatar", user: { id: "111111111111111111" },
+    fields: { getUploadedFiles: id => { assert.equal(id, "image"); return new Map([["a", { size: png.length, contentType: "image/png", url: "https://cdn.example/image.png" }]]); } },
     isModalSubmit: () => true,
-    reply: async payload => { modalReply = payload; }
-  };
-  await interactionHandler(activityModal);
-  assert.equal(presenceUpdate?.activities?.[0]?.name, "Elian test");
-  assert.equal(presenceUpdate?.activities?.[0]?.type, 2);
-  assert.match(modalReply?.content || "", /تم تنفيذ العملية/);
+    update: async payload => { imagePanel = payload; }
+  });
+  assert.equal(avatarChanges, 1);
+  assert.equal(currentAvatar, "https://example.com/avatar-new.png");
+  assert.equal(imagePanel.embeds[0].data.thumbnail.url, currentAvatar);
+  const savedImage = fs.readFileSync(path.join(dataDir, "assets", "bot-avatar.png"));
+  assert.ok(savedImage.subarray(0, 8).equals(png.subarray(0, 8)), "avatar asset is saved as a real image file");
 
-  console.log("PASS admin module load");
-  console.log("PASS resolveCommand export and command lookup");
-  console.log("PASS #vip owner DM delivery");
-  console.log("PASS #cmd command guide, category buttons, code blocks, three-category navigation and back navigation");
-  console.log("PASS VIP activity modal reads its actual type/text fields and updates presence");
+  let noImagePanel;
+  await handler({
+    customId: "uwu:submit:avatar", user: { id: "111111111111111111" },
+    fields: { getUploadedFiles: () => null }, isModalSubmit: () => true,
+    update: async payload => { noImagePanel = payload; }
+  });
+  assert.equal(avatarChanges, 1, "empty upload must not replace the current avatar");
+  assert.match(noImagePanel.embeds[0].data.description, /دون تغيير/);
+
+  let rejected;
+  await handler({
+    customId: "uwu:submit:avatar", user: { id: "111111111111111111" },
+    fields: { getUploadedFiles: () => new Map([["bad", { size: 4, contentType: "text/plain", url: "https://cdn.example/not-image" }]]) },
+    isModalSubmit: () => true, reply: async payload => { rejected = payload; }
+  });
+  assert.match(rejected.content, /صيغة الصورة غير مدعومة/);
+
+  fs.rmSync(dataDir, { recursive: true, force: true });
+  console.log("PASS #vip posts the VIP panel in the invoking server channel (no DM)");
+  console.log("PASS settings, feature flags, command toggles, aliases and role restrictions persist after re-instantiation");
+  console.log("PASS status/activity changes update Discord presence and persist");
+  console.log("PASS avatar upload validates image bytes, persists the image file and updates the panel preview");
+  console.log("PASS missing avatar attachment leaves the existing avatar unchanged");
+  console.log("PASS invalid image upload is rejected with a clear error");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

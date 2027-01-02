@@ -44,11 +44,46 @@ async function main() {
   assert.equal(await admin.handleMessage(commandMessage), true);
   assert.ok(commandGuide?.embeds?.length, "#cmd must send the command guide");
   assert.ok(commandGuide?.components?.length, "#cmd must include category navigation");
+  const categoryButtons = commandGuide.components.flatMap(row => row.components || []);
+  assert.equal(categoryButtons.length, 4, "#cmd must expose the three existing categories and FateCore capture section");
+  assert.deepEqual(categoryButtons.map(button => button.data.custom_id), [
+    "uwu:cmdcat:0", "uwu:cmdcat:1", "uwu:cmdcat:2", "uwu:cmdcat:3"
+  ]);
+  const interactionHandler = client.listeners("interactionCreate")[0];
+  for (const [index, expected] of [
+    [0, "```\\n!owners\\n```"],
+    [1, "```\\n!noroles\\n```"],
+    [2, "```\\n/dm\\n```"]
+  ]) {
+    let categoryPayload;
+    await interactionHandler({
+      customId: "uwu:cmdcat:" + index,
+      user: { id: "333333333333333333" },
+      update: async payload => { categoryPayload = payload; }
+    });
+    assert.match(categoryPayload?.embeds?.[0]?.data?.description || "", new RegExp(expected.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\  assert.ok(commandGuide?.components?.length, "#cmd must include category navigation");")));
+    assert.equal(categoryPayload.components[0].components[0].data.custom_id, "uwu:cmdback");
+  }
+  let fatePayload;
+  await interactionHandler({
+    customId: "uwu:cmdcat:3",
+    user: { id: "333333333333333333" },
+    update: async payload => { fatePayload = payload; }
+  });
+  assert.match(fatePayload?.embeds?.[0]?.data?.description || "", /ليس دليلًا شاملًا/);
+  assert.match(fatePayload?.embeds?.[0]?.data?.description || "", /لا يتم تنفيذ هذه الأوامر/);
+  let homePayload;
+  await interactionHandler({
+    customId: "uwu:cmdback",
+    user: { id: "333333333333333333" },
+    update: async payload => { homePayload = payload; }
+  });
+  assert.equal(homePayload?.embeds?.[0]?.data?.title, "✦ uwu system | دليل الأوامر");
+
 
   let presenceUpdate;
   client.user.setPresence = async value => { presenceUpdate = value; };
   let modalReply;
-  const interactionHandler = client.listeners("interactionCreate")[0];
   const activityModal = {
     customId: "uwu:submit:activity",
     user: { id: "111111111111111111" },
@@ -70,7 +105,7 @@ async function main() {
   console.log("PASS admin module load");
   console.log("PASS resolveCommand export and command lookup");
   console.log("PASS #vip owner DM delivery");
-  console.log("PASS #cmd command guide and category menu");
+  console.log("PASS #cmd command guide, category buttons, code blocks, FateCore disclaimer and back navigation");
   console.log("PASS VIP activity modal reads its actual type/text fields and updates presence");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

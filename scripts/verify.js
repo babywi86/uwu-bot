@@ -9,7 +9,7 @@ const checks = [
   ["No Roles commands preserved", source.includes('command === "!noroles"') && source.includes('command === "!unnoroles"')],
   ["staff commands preserved", ["!owners","!mods","!staff","!admins","!addowner","!removeowner","!addmod","!removemod"].every(x=>source.includes(x))],
   ["DM commands preserved", source.includes('name: "dm"') && source.includes('name: "dmall"')],
-  ["VIP panel present", admin.includes('text==="#vip"')],
+  ["VIP panel present", admin.includes('text === "#vip"') && admin.includes('message.reply(panel("home"))')],
   ["command directory present", admin.includes('text==="#cmd"')],
   ["hash-prefixed command compatibility", admin.includes('raw.startsWith("#")') && source.includes('command.startsWith("#")')],
   ["capture system removed", !/FateCore|fate-capture|captures|async function capture/i.test(admin+source)],

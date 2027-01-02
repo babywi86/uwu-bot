@@ -721,7 +721,8 @@ client.on("messageCreate", async message => {
 
   let command = content.split(/\s+/)[0].toLowerCase();
   const configuredPrefix = admin.settings.prefix || "!";
-  if (configuredPrefix !== "!" && command.startsWith(configuredPrefix)) command = "!" + command.slice(configuredPrefix.length);
+  if (command.startsWith("#")) command = "!" + command.slice(1);
+  else if (configuredPrefix !== "!" && command.startsWith(configuredPrefix)) command = "!" + command.slice(configuredPrefix.length);
   command = admin.resolveCommand(command);
   if (command.startsWith("!") && !admin.isCommandEnabled(command)) return message.reply("هذا الأمر متوقف حاليًا من لوحة الأونر.");
   if (command.startsWith("!") && !admin.hasCommandRole(message, command)) return message.reply("رتبتك غير مسموح لها باستخدام هذا الأمر.");
@@ -848,7 +849,7 @@ client.on("messageCreate", async message => {
   }
 
   // Owner greeting
-  if (isOwner(id) && !content.startsWith("!")) {
+  if (isOwner(id) && !content.startsWith("!") && !content.startsWith("#")) {
     const now = Date.now();
     const lastReply = ownerCooldowns.get(id) || 0;
 

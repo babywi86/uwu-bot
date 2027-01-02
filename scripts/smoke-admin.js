@@ -52,8 +52,8 @@ async function main() {
   ]);
   const interactionHandler = client.listeners("interactionCreate")[0];
   for (const [index, expected] of [
-    [0, "!owners"],
-    [1, "!noroles"],
+    [0, "#owners"],
+    [1, "#noroles"],
     [2, "/dm"]
   ]) {
     let categoryPayload;

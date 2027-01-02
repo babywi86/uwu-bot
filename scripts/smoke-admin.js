@@ -51,9 +51,9 @@ async function main() {
   ]);
   const interactionHandler = client.listeners("interactionCreate")[0];
   for (const [index, expected] of [
-    [0, "```\\n!owners\\n```"],
-    [1, "```\\n!noroles\\n```"],
-    [2, "```\\n/dm\\n```"]
+    [0, "!owners"],
+    [1, "!noroles"],
+    [2, "/dm"]
   ]) {
     let categoryPayload;
     await interactionHandler({
@@ -61,7 +61,9 @@ async function main() {
       user: { id: "333333333333333333" },
       update: async payload => { categoryPayload = payload; }
     });
-    assert.match(categoryPayload?.embeds?.[0]?.data?.description || "", new RegExp(expected.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\  assert.ok(commandGuide?.components?.length, "#cmd must include category navigation");")));
+    const description = categoryPayload?.embeds?.[0]?.data?.description || "";
+    assert.ok(description.includes(expected), "Category " + index + " must display " + expected);
+    assert.ok(description.includes("\x60\x60\x60"), "Commands must be displayed in copyable code blocks");
     assert.equal(categoryPayload.components[0].components[0].data.custom_id, "uwu:cmdback");
   }
   let fatePayload;

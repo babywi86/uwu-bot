@@ -23,7 +23,7 @@ async function main() {
   const admin = createAdminSystem(client, {
     dataDir,
     isOwner: id => id === "111111111111111111",
-    fetchAttachment: async () => ({ bytes: png, contentType: "image/png" })
+    fetchAttachment: async attachment => attachment.url.includes("not-image") ? ({ bytes: Buffer.from("text"), contentType: "text/plain" }) : ({ bytes: png, contentType: "image/png" })
   });
 
   assert.equal(admin.resolveCommand("#owners"), "!owners");

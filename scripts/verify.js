@@ -10,11 +10,14 @@ const checks = [
   ["staff commands preserved", ["!owners","!mods","!staff","!admins","!addowner","!removeowner","!addmod","!removemod"].every(x=>source.includes(x))],
   ["DM commands preserved", source.includes('name: "dm"') && source.includes('name: "dmall"')],
   ["VIP panel present", admin.includes('text === "#vip"') && admin.includes('message.reply(panel("home"))')],
-  ["command directory present", admin.includes('text==="#cmd"')],
+  ["command directory present", admin.includes('text === "#cmd"')],
   ["hash-prefixed command compatibility", admin.includes('raw.startsWith("#")') && source.includes('command.startsWith("#")')],
   ["capture system removed", !/FateCore|fate-capture|captures|async function capture/i.test(admin+source)],
   ["command role and alias controls", admin.includes("roleIds") && admin.includes("aliases")],
-  ["persistent settings", admin.includes("settings.json") && admin.includes("commands.json")]
+  ["persistent settings", admin.includes("settings.json") && admin.includes("commands.json")],
+  ["VIP panel is posted in the current channel", admin.includes('message.reply(panel("home"))') && !admin.includes("message.author.send(panel")],
+  ["VIP image uploads are supported and stored", admin.includes('getUploadedFiles("image", false)') && admin.includes("writeBuffer(destination, bytes)")],
+  ["VIP save errors are reported", admin.includes("تعذر تنفيذ العملية أو حفظها")]
 ];
 for (const [name, ok] of checks) {
   console.log((ok ? "PASS " : "FAIL ") + name);

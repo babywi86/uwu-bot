@@ -15,6 +15,7 @@ async function main() {
 
   assert.equal(typeof admin.resolveCommand, "function");
   assert.equal(admin.resolveCommand("!owners"), "!owners");
+  assert.equal(admin.resolveCommand("#owners"), "!owners");
   assert.equal(admin.resolveCommand("!not-an-existing-command"), "!not-an-existing-command");
   assert.equal(admin.isCommandEnabled("!owners"), true);
 
@@ -45,9 +46,9 @@ async function main() {
   assert.ok(commandGuide?.embeds?.length, "#cmd must send the command guide");
   assert.ok(commandGuide?.components?.length, "#cmd must include category navigation");
   const categoryButtons = commandGuide.components.flatMap(row => row.components || []);
-  assert.equal(categoryButtons.length, 4, "#cmd must expose the three existing categories and FateCore capture section");
+  assert.equal(categoryButtons.length, 3, "#cmd must expose the three existing categories only");
   assert.deepEqual(categoryButtons.map(button => button.data.custom_id), [
-    "uwu:cmdcat:0", "uwu:cmdcat:1", "uwu:cmdcat:2", "uwu:cmdcat:3"
+    "uwu:cmdcat:0", "uwu:cmdcat:1", "uwu:cmdcat:2"
   ]);
   const interactionHandler = client.listeners("interactionCreate")[0];
   for (const [index, expected] of [
@@ -66,14 +67,6 @@ async function main() {
     assert.ok(description.includes("\x60\x60\x60"), "Commands must be displayed in copyable code blocks");
     assert.equal(categoryPayload.components[0].components[0].data.custom_id, "uwu:cmdback");
   }
-  let fatePayload;
-  await interactionHandler({
-    customId: "uwu:cmdcat:3",
-    user: { id: "333333333333333333" },
-    update: async payload => { fatePayload = payload; }
-  });
-  assert.match(fatePayload?.embeds?.[0]?.data?.description || "", /ليس دليلًا شاملًا/);
-  assert.match(fatePayload?.embeds?.[0]?.data?.description || "", /لا يتم تنفيذ هذه الأوامر/);
   let homePayload;
   await interactionHandler({
     customId: "uwu:cmdback",
@@ -107,7 +100,7 @@ async function main() {
   console.log("PASS admin module load");
   console.log("PASS resolveCommand export and command lookup");
   console.log("PASS #vip owner DM delivery");
-  console.log("PASS #cmd command guide, category buttons, code blocks, FateCore disclaimer and back navigation");
+  console.log("PASS #cmd command guide, category buttons, code blocks, three-category navigation and back navigation");
   console.log("PASS VIP activity modal reads its actual type/text fields and updates presence");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
